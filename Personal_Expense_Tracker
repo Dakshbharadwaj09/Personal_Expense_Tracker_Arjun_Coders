@@ -1,0 +1,209 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MAX_EXPENSES 1000
+#define DATA_FILE "expenses.txt"
+#define TEMP_FILE "expenses.tmp"
+typedef struct {
+    int id;
+    long long paise;        
+    char date[11];          
+    char category[20];
+    char note[60];
+} Expense;
+static Expense list[MAX_EXPENSES];
+static int count = 0;
+static int next_id = 1;
+static const char *CATEGORIES[] = {
+    "Food", "Travel", "Bills", "Shopping", "Health", "Education", "Other"
+};
+#define NUM_CATEGORIES ((int)(sizeof CATEGORIES / sizeof CATEGORIES[0]))
+static void read_line(const char *prompt, char *out, size_t size)
+{
+    printf("%s", prompt);
+    fflush(stdout);
+    if (!fgets(out, (int)size, stdin)) {
+        printf("\nInput closed. Goodbye!\n");
+        exit(0);
+    }
+    if (!strchr(out, '\n')) {               
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) { }
+    }
+    out[strcspn(out, "\r\n")] = '\0';
+    for (char *p = out; *p; p++)
+        if (*p == '\t') *p = ' ';           
+}
+static long long parse_amount(const char *s)
+{
+    long long rupees = 0, paise = 0;
+    int digits = 0;
+    while (*s >= '0' && *s <= '9') {
+        rupees = rupees * 10 + (*s++ - '0');
+        if (++digits > 10) return -1;
+    }
+    if (digits == 0) return -1;
+    if (*s == '.') {
+        s++;
+        int d = 0;
+        while (*s >= '0' && *s <= '9' && d < 2) { paise = paise * 10 + (*s++ - '0'); d++; }
+        if (d == 1) paise *= 10;
+    }
+    if (*s != '\0') return -1;
+    long long total = rupees * 100 + paise;
+    return total > 0 ? total : -1;
+}
+static int valid_date(const char *s)
+{
+    int y, m, d;
+    if (strlen(s) != 10) return 0;
+    for (int i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) { if (s[i] != '-') return 0; }
+        else if (s[i] < '0' || s[i] > '9') return 0;
+    }
+    sscanf(s, "%d-%d-%d", &y, &m, &d);
+    if (y < 1900 || m < 1 || m > 12) return 0;
+    int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) days[1] = 29;
+    return d >= 1 && d <= days[m - 1];
+}
+static void save(void)
+{
+    FILE *f = fopen(TEMP_FILE, "w");
+    if (!f) { printf("Warning: could not save data.\n"); return; }
+    for (int i = 0; i < count; i++)
+        fprintf(f, "%d\t%lld\t%s\t%s\t%s\n", list[i].id, list[i].paise,
+                list[i].date, list[i].category, list[i].note);
+    if (fclose(f) != 0) { printf("Warning: could not save data.\n"); return; }
+    remove(DATA_FILE);                      
+    if (rename(TEMP_FILE, DATA_FILE) != 0)
+        printf("Warning: could not save data.\n");
+}
+static void load(void)
+{
+    FILE *f = fopen(DATA_FILE, "r");
+    if (!f) return;                         
+    char line[256];
+    while (count < MAX_EXPENSES && fgets(line, sizeof line, f)) {
+        Expense e;
+        e.note[0] = '\0';
+        if (sscanf(line, "%d\t%lld\t%10[^\t]\t%19[^\t]\t%59[^\r\n]",
+                   &e.id, &e.paise, e.date, e.category, e.note) >= 4) {
+            list[count++] = e;
+            if (e.id >= next_id) next_id = e.id + 1;
+        }
+    }
+    fclose(f);
+}
+static void print_money(long long p)
+{
+    printf("Rs %lld.%02lld", p / 100, p % 100);
+}
+static void add_expense(void)
+{
+    if (count >= MAX_EXPENSES) { printf("Storage is full.\n"); return; }
+    Expense e;
+    char buf[80];
+    read_line("Amount (e.g. 150.50): ", buf, sizeof buf);
+    e.paise = parse_amount(buf);
+    if (e.paise < 0) { printf("Invalid amount.\n"); return; }
+    read_line("Date (YYYY-MM-DD): ", buf, sizeof buf);
+    if (!valid_date(buf)) { printf("Invalid date.\n"); return; }
+    strcpy(e.date, buf);
+    for (int i = 0; i < NUM_CATEGORIES; i++)
+        printf("  %d. %s\n", i + 1, CATEGORIES[i]);
+    read_line("Category number: ", buf, sizeof buf);
+    int c = atoi(buf);
+    if (c < 1 || c > NUM_CATEGORIES) { printf("Invalid category.\n"); return; }
+    strcpy(e.category, CATEGORIES[c - 1]);
+    read_line("Note: ", e.note, sizeof e.note);
+    e.id = next_id++;
+    list[count++] = e;
+    save();
+    printf("Expense added (ID %d).\n", e.id);
+}
+static void view_expenses(const char *month)
+{
+    long long total = 0;
+    int shown = 0;
+    printf("\n%-5s %-11s %-10s %14s  %s\n", "ID", "Date", "Category", "Amount (Rs)", "Note");
+    printf("---------------------------------------------------------------\n");
+    for (int i = 0; i < count; i++) {
+        if (strncmp(list[i].date, month, strlen(month)) != 0) continue;
+        printf("%-5d %-11s %-10s %11lld.%02lld  %s\n", list[i].id, list[i].date,
+               list[i].category, list[i].paise / 100, list[i].paise % 100, list[i].note);
+        total += list[i].paise;
+        shown++;
+    }
+    if (!shown) printf("No expenses found.\n");
+    printf("---------------------------------------------------------------\nTotal: ");
+    print_money(total);
+    printf("\n");
+}
+static void monthly_report(void)
+{
+    char month[16];
+    read_line("Month (YYYY-MM): ", month, sizeof month);
+    char test[24];
+    snprintf(test, sizeof test, "%s-01", month);
+    if (!valid_date(test)) { printf("Invalid month.\n"); return; }
+    view_expenses(month);
+}
+static void category_summary(void)
+{
+    long long total = 0;
+    for (int i = 0; i < count; i++) total += list[i].paise;
+    if (total == 0) { printf("No expenses yet.\n"); return; }
+    printf("\nSpending by category\n");
+    for (int c = 0; c < NUM_CATEGORIES; c++) {
+        long long sum = 0;
+        for (int i = 0; i < count; i++)
+            if (strcmp(list[i].category, CATEGORIES[c]) == 0) sum += list[i].paise;
+        if (sum == 0) continue;
+        printf("%-10s ", CATEGORIES[c]);
+        print_money(sum);
+        printf("  (%.1f%%)\n", 100.0 * (double)sum / (double)total);
+    }
+    printf("Total      ");
+    print_money(total);
+    printf("\n");
+}
+static void delete_expense(void)
+{
+    char buf[16];
+    read_line("ID to delete: ", buf, sizeof buf);
+    int id = atoi(buf);
+    for (int i = 0; i < count; i++) {
+        if (list[i].id != id) continue;
+        memmove(&list[i], &list[i + 1], (size_t)(count - i - 1) * sizeof list[0]);
+        count--;
+        save();
+        printf("Deleted.\n");
+        return;
+    }
+    printf("ID not found.\n");
+}
+int main(void)
+{
+    char choice[16];
+    load();
+    for (;;) {
+        printf("\n===== PERSONAL EXPENSE TRACKER =====\n"
+               "1. Add expense\n"
+               "2. View all expenses\n"
+               "3. Monthly report\n"
+               "4. Category summary\n"
+               "5. Delete expense\n"
+               "0. Exit\n");
+        read_line("Choose: ", choice, sizeof choice);
+        if      (strcmp(choice, "1") == 0) add_expense();
+        else if (strcmp(choice, "2") == 0) view_expenses("");
+        else if (strcmp(choice, "3") == 0) monthly_report();
+        else if (strcmp(choice, "4") == 0) category_summary();
+        else if (strcmp(choice, "5") == 0) delete_expense();
+        else if (strcmp(choice, "0") == 0) break;
+        else printf("Invalid choice.\n");
+    }
+    printf("Goodbye!\n");
+    return 0;
+}
